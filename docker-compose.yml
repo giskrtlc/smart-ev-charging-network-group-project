@@ -1,0 +1,245 @@
+# Smart EV Charging Network - local stack.
+#   docker compose up --build
+# The defaults below are for LOCAL DEVELOPMENT ONLY and ports are bound to 127.0.0.1.
+# Override them through a .env file (see .env.example) before running anywhere else.
+name: smart-ev
+
+x-postgres: &postgres
+  image: postgres:17-alpine
+  restart: on-failure
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+
+x-service: &service
+  restart: on-failure
+  mem_limit: 512m
+
+x-health: &health
+  interval: 5s
+  timeout: 3s
+  retries: 30
+  start_period: 40s
+
+x-common-env: &common-env
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60 -XX:+UseSerialGC"
+  JWT_SECRET: ${JWT_SECRET:-local-development-only-jwt-secret-change-me}
+  JWT_ISSUER: ${JWT_ISSUER:-smart-ev-auth}
+
+x-rabbit-env: &rabbit-env
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-smartev}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-local-rabbit-password}
+
+services:
+  # ---------------------------------------------------------------- databases
+  # One database server per service, each on a private network only its owner can reach.
+  auth-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: authdb
+      POSTGRES_USER: auth
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:-local-auth-db-password}
+    volumes: [auth-db-data:/var/lib/postgresql/data]
+    networks: [auth-db-net]
+
+  station-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: stationdb
+      POSTGRES_USER: station
+      POSTGRES_PASSWORD: ${STATION_DB_PASSWORD:-local-station-db-password}
+    volumes: [station-db-data:/var/lib/postgresql/data]
+    networks: [station-db-net]
+
+  reservation-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: reservationdb
+      POSTGRES_USER: reservation
+      POSTGRES_PASSWORD: ${RESERVATION_DB_PASSWORD:-local-reservation-db-password}
+    volumes: [reservation-db-data:/var/lib/postgresql/data]
+    networks: [reservation-db-net]
+
+  charging-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: chargingdb
+      POSTGRES_USER: charging
+      POSTGRES_PASSWORD: ${CHARGING_DB_PASSWORD:-local-charging-db-password}
+    volumes: [charging-db-data:/var/lib/postgresql/data]
+    networks: [charging-db-net]
+
+  billing-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: billingdb
+      POSTGRES_USER: billing
+      POSTGRES_PASSWORD: ${BILLING_DB_PASSWORD:-local-billing-db-password}
+    volumes: [billing-db-data:/var/lib/postgresql/data]
+    networks: [billing-db-net]
+
+  # ---------------------------------------------------------------- broker
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    hostname: rabbitmq # stable node name so queues survive container re-creation
+    restart: on-failure
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-smartev}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-local-rabbit-password}
+    ports: ["127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"]
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
+  # ---------------------------------------------------------------- services
+  auth-service:
+    <<: *service
+    build: { context: ., dockerfile: auth-service/Dockerfile }
+    environment:
+      <<: *common-env
+      DB_URL: jdbc:postgresql://auth-db:5432/authdb
+      DB_USERNAME: auth
+      DB_PASSWORD: ${AUTH_DB_PASSWORD:-local-auth-db-password}
+      JWT_TTL: ${JWT_TTL:-PT2H}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    networks: [backend, auth-db-net]
+    depends_on:
+      auth-db: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8081/actuator/health"]
+
+  station-service:
+    <<: *service
+    build: { context: ., dockerfile: station-service/Dockerfile }
+    environment:
+      <<: [*common-env, *rabbit-env]
+      DB_URL: jdbc:postgresql://station-db:5432/stationdb
+      DB_USERNAME: station
+      DB_PASSWORD: ${STATION_DB_PASSWORD:-local-station-db-password}
+      SEED_DATA: ${SEED_DATA:-true}
+    networks: [backend, station-db-net]
+    depends_on:
+      station-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8082/actuator/health"]
+
+  reservation-service:
+    <<: *service
+    build: { context: ., dockerfile: reservation-service/Dockerfile }
+    environment:
+      <<: [*common-env, *rabbit-env]
+      DB_URL: jdbc:postgresql://reservation-db:5432/reservationdb
+      DB_USERNAME: reservation
+      DB_PASSWORD: ${RESERVATION_DB_PASSWORD:-local-reservation-db-password}
+      STATION_SERVICE_URL: http://station-service:8082
+    networks: [backend, reservation-db-net]
+    depends_on:
+      reservation-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8083/actuator/health"]
+
+  charging-service:
+    <<: *service
+    build: { context: ., dockerfile: charging-service/Dockerfile }
+    environment:
+      <<: [*common-env, *rabbit-env]
+      DB_URL: jdbc:postgresql://charging-db:5432/chargingdb
+      DB_USERNAME: charging
+      DB_PASSWORD: ${CHARGING_DB_PASSWORD:-local-charging-db-password}
+      RESERVATION_SERVICE_URL: http://reservation-service:8083
+      SIMULATION_SPEED: ${SIMULATION_SPEED:-60}
+    networks: [backend, charging-db-net]
+    depends_on:
+      charging-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      # The consumers must have declared their queues before the first event is published.
+      billing-service: { condition: service_healthy }
+      reservation-service: { condition: service_healthy }
+      station-service: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8084/actuator/health"]
+
+  billing-service:
+    <<: *service
+    build: { context: ., dockerfile: billing-service/Dockerfile }
+    environment:
+      <<: [*common-env, *rabbit-env]
+      DB_URL: jdbc:postgresql://billing-db:5432/billingdb
+      DB_USERNAME: billing
+      DB_PASSWORD: ${BILLING_DB_PASSWORD:-local-billing-db-password}
+    networks: [backend, billing-db-net]
+    depends_on:
+      billing-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8085/actuator/health"]
+
+  api-gateway:
+    <<: *service
+    build: { context: ., dockerfile: api-gateway/Dockerfile }
+    environment:
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60 -XX:+UseSerialGC"
+      AUTH_SERVICE_URL: http://auth-service:8081
+      STATION_SERVICE_URL: http://station-service:8082
+      RESERVATION_SERVICE_URL: http://reservation-service:8083
+      CHARGING_SERVICE_URL: http://charging-service:8084
+      BILLING_SERVICE_URL: http://billing-service:8085
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:5173}
+    ports: ["127.0.0.1:${GATEWAY_PORT:-8080}:8080"]
+    networks: [edge, backend]
+    depends_on:
+      auth-service: { condition: service_healthy }
+      station-service: { condition: service_healthy }
+      reservation-service: { condition: service_healthy }
+      charging-service: { condition: service_healthy }
+      billing-service: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/actuator/health"]
+
+  frontend:
+    build: ./frontend
+    restart: on-failure
+    ports: ["127.0.0.1:${FRONTEND_PORT:-3000}:80"]
+    networks: [edge]
+    depends_on:
+      api-gateway: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  edge:
+  backend:
+  auth-db-net: { internal: true }
+  station-db-net: { internal: true }
+  reservation-db-net: { internal: true }
+  charging-db-net: { internal: true }
+  billing-db-net: { internal: true }
+
+volumes:
+  auth-db-data:
+  station-db-data:
+  reservation-db-data:
+  charging-db-data:
+  billing-db-data:
+  rabbitmq-data:
