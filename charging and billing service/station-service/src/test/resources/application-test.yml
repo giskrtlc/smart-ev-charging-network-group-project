@@ -1,0 +1,18 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:stationdb;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  rabbitmq:
+    username: guest
+    password: guest
+    listener:
+      simple:
+        auto-startup: false
+app:
+  jwt:
+    secret: test-only-secret-key-that-is-long-enough-123456
+management:
+  health:
+    rabbit:
+      enabled: false
