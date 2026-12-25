@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { Alert } from '../components.jsx';
+import { Santa } from '../festive.jsx';
 import { useAction } from '../hooks.js';
 
 export default function LoginPage() {
@@ -31,6 +32,7 @@ export default function LoginPage() {
 
   return (
     <form className="card narrow" onSubmit={submit}>
+      <Santa size={72} className="center" />
       <h1>{isRegister ? 'Kayıt ol' : 'Giriş yap'}</h1>
       {isRegister && (
         <label>

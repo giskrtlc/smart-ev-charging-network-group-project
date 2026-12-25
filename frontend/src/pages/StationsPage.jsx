@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { Alert, Loading } from '../components.jsx';
-import { connectorLabel } from '../format.js';
+import { Charger, HeroScene } from '../festive.jsx';
+import { connectorLabel, statusLabel } from '../format.js';
 import { useLoad } from '../hooks.js';
+import StationMap from '../StationMap.jsx';
 
 const EMPTY = { city: '', connectorType: '', availableOnly: false, minPowerKw: '', lat: '', lng: '', radiusKm: '' };
 
@@ -13,6 +15,12 @@ export default function StationsPage() {
   const { data, error, loading } = useLoad(() => api.stations(filters), [filters]);
   const all = useLoad(() => api.stations(), []);
   const cities = [...new Set((all.data ?? []).map((s) => s.city))];
+  const points = (all.data ?? []).flatMap((s) => s.points);
+  const stats = [
+    ['İstasyon', all.data?.length],
+    ['Müsait nokta', all.data && `${points.filter((p) => p.status === 'AVAILABLE').length} / ${points.length}`],
+    ['En yüksek güç', all.data && `${Math.max(0, ...points.map((p) => p.powerKw))} kW`],
+  ];
   const set = (patch) => setFilters((f) => ({ ...f, ...patch }));
 
   const nearMe = () => {
@@ -26,7 +34,18 @@ export default function StationsPage() {
 
   return (
     <>
-      <h1>Şarj istasyonları</h1>
+      <HeroScene>
+        <h1>Şarj istasyonları</h1>
+        <p>Yılbaşı yolculuğunda kızağın da aracın da şarjsız kalmasın.</p>
+        <div className="stats">
+          {stats.map(([label, value]) => (
+            <div key={label}>
+              <strong>{value ?? '—'}</strong>
+              <span>{label}</span>
+            </div>
+          ))}
+        </div>
+      </HeroScene>
       <div className="card filters">
         <label>
           Şehir
@@ -76,6 +95,10 @@ export default function StationsPage() {
       <Alert error={error ?? locationError} />
       <Loading loading={loading} />
       {data?.length === 0 && <p className="muted">Filtrelere uyan istasyon yok.</p>}
+      <StationMap
+        stations={data ?? []}
+        userLocation={filters.lat ? [Number(filters.lat), Number(filters.lng)] : null}
+      />
       <div className="grid">
         {data?.map((station) => (
           <Link key={station.id} to={`/stations/${station.id}`} className="card station">
@@ -85,6 +108,14 @@ export default function StationsPage() {
               {station.city}
               {station.distanceKm !== null && ` · ${station.distanceKm} km`}
             </p>
+            <div className="mini-bays">
+              {station.points.map((p) => (
+                <span key={p.id} title={`${p.code} · ${statusLabel[p.status]}`}>
+                  <Charger state={p.status} height={44} />
+                  <small>{p.code}</small>
+                </span>
+              ))}
+            </div>
             <p>
               <strong>{station.availablePoints}</strong> / {station.points.length} nokta müsait
             </p>

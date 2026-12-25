@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { Alert, Badge, Loading } from '../components.jsx';
-import { connectorLabel, dateTime, money, toLocalInput } from '../format.js';
+import { Cable, Car, Charger } from '../festive.jsx';
+import { connectorLabel, dateTime, money, statusLabel, toLocalInput } from '../format.js';
 import { useAction, useLoad } from '../hooks.js';
 
 function ReservationForm({ point }) {
@@ -65,11 +66,61 @@ function ReservationForm({ point }) {
   );
 }
 
+/** İstasyonun canlı görünümü: her nokta bir park yeri olarak çizilir. */
+function LiveStation({ points, mine, selected, onSelect }) {
+  const inUse = points.filter((p) => mine.has(p.id) || p.status === 'OCCUPIED');
+  const sum = (list) => list.reduce((total, p) => total + p.powerKw, 0);
+
+  return (
+    <div className="lot">
+      <div className="lot-head">
+        <span>
+          <span className="dot" /> CANLI İSTASYON
+        </span>
+        <span>
+          Kullanımdaki güç: <strong>{sum(inUse)}</strong> / {sum(points)} kW
+        </span>
+        <meter min="0" max={sum(points)} value={sum(inUse)} aria-label="Kullanımdaki güç" />
+      </div>
+      {points.map((p) => {
+        const charging = mine.has(p.id);
+        const state = charging ? 'ACTIVE' : p.status;
+        const parked = charging || p.status === 'OCCUPIED';
+        return (
+          <button
+            key={p.id}
+            type="button"
+            className={`bay ${state} ${selected === p.id ? 'selected' : ''}`}
+            disabled={!onSelect || p.status === 'OUT_OF_SERVICE'}
+            onClick={() => onSelect(p.id)}
+          >
+            <span className="bay-title">
+              {p.code} · {connectorLabel[p.connectorType]} · {p.powerKw} kW
+            </span>
+            <span className="bay-scene">
+              <Charger state={state} />
+              <Cable active={parked} />
+              {parked ? (
+                <Car santa={charging} width={104} color={charging ? '#c8102e' : '#1c8a4a'} />
+              ) : (
+                <span className="empty-spot">{p.status === 'OUT_OF_SERVICE' ? '🚧' : 'P'}</span>
+              )}
+            </span>
+            <span>{charging ? 'Aracın şarj oluyor' : statusLabel[p.status]}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function StationDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
   const [selected, setSelected] = useState(null);
   const { data: station, error, loading } = useLoad(() => api.station(id), [id], 5000);
+  // Kullanıcının süren oturumları park yerinde canlı olarak gösterilir.
+  const sessions = useLoad(() => (user ? api.sessions() : Promise.resolve([])), [user], 5000);
 
   if (!station) {
     return (
@@ -80,6 +131,7 @@ export default function StationDetailPage() {
     );
   }
   const point = station.points.find((p) => p.id === selected);
+  const mine = new Set((sessions.data ?? []).filter((s) => s.status === 'ACTIVE').map((s) => s.chargingPointId));
 
   return (
     <>
@@ -91,6 +143,7 @@ export default function StationDetailPage() {
         {station.address}, {station.city} · {station.latitude.toFixed(4)}, {station.longitude.toFixed(4)}
       </p>
       <Alert error={error} />
+      <LiveStation points={station.points} mine={mine} selected={selected} onSelect={user ? setSelected : null} />
       <div className="table-wrap">
         <table>
           <thead>

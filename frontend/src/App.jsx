@@ -1,5 +1,6 @@
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './auth.jsx';
+import { Lights, Santa, Snow } from './festive.jsx';
 import InvoicesPage from './pages/InvoicesPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import ReservationsPage from './pages/ReservationsPage.jsx';
@@ -18,8 +19,10 @@ export default function App() {
   const { user, logout } = useAuth();
   return (
     <>
+      <Snow />
       <header>
         <Link to="/" className="brand">
+          <Santa size={28} />
           ⚡ Smart EV Charging
         </Link>
         <nav>
@@ -41,6 +44,7 @@ export default function App() {
           )}
         </nav>
       </header>
+      <Lights />
       <main>
         <Routes>
           <Route path="/" element={<StationsPage />} />
@@ -52,6 +56,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
+      <footer>🎄 Mutlu yıllar! Yeni yılda bataryanız hep dolu olsun. 🎁</footer>
     </>
   );
 }

@@ -2,16 +2,88 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { Alert, Badge, Loading } from '../components.jsx';
-import { dateTime, duration } from '../format.js';
+import { Cable, Car, Charger } from '../festive.jsx';
+import { dateTime, duration, money } from '../format.js';
 import { useAction, useLoad } from '../hooks.js';
+import { liveEstimate, SIMULATION } from '../simulation.js';
 
-function Elapsed({ since }) {
+/** Enerji–zaman grafiği: dolu çizgi şu ana kadarki, kesik çizgi 100 kWh sınırına kalan yol. */
+function EnergyChart({ percent }) {
+  const x = 8 + (percent / 100) * 304;
+  const y = 92 - (percent / 100) * 80;
+  return (
+    <figure className="chart">
+      <figcaption>Aktarılan enerji – zaman (tahmini)</figcaption>
+      <svg viewBox="0 0 320 100" role="img" aria-label={`Sınırın yüzde ${Math.floor(percent)} kadarı aktarıldı`}>
+        {[12, 52, 92].map((line) => (
+          <path key={line} className="gridline" d={`M8 ${line}H312`} />
+        ))}
+        <path className="ahead" d={`M${x} ${y}L312 12`} />
+        <path className="area" d={`M8 92L${x} ${y}V92z`} />
+        <path className="done" d={`M8 92L${x} ${y}`} />
+        <circle cx={x} cy={y} r="4" />
+        <text x="10" y="9">
+          {SIMULATION.maxEnergyKwh} kWh
+        </text>
+      </svg>
+    </figure>
+  );
+}
+
+/** Aktif oturumun canlı simülasyon paneli; saniyede bir güncellenir. */
+function LiveSession({ session, busy, onStop }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  return <span>{duration(Math.max(0, (now - new Date(since).getTime()) / 1000))} (gerçek süre)</span>;
+  const live = liveEstimate(session, now);
+
+  return (
+    <section className="live">
+      <h2>
+        <span className="dot" /> CANLI · {session.stationName} · {session.pointCode}
+      </h2>
+      <div className="live-scene">
+        <Charger state="ACTIVE" height={110} />
+        <Cable active />
+        <Car santa width={210} />
+      </div>
+      <div
+        className="battery"
+        role="progressbar"
+        aria-label="Simülasyon enerji sınırı"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(live.percent)}
+      >
+        <div style={{ width: `${live.percent}%` }} />
+        <span>%{Math.floor(live.percent)}</span>
+      </div>
+      <div className="stats">
+        <div>
+          <strong>{live.energyKwh.toFixed(2)} kWh</strong>
+          <span>Aktarılan enerji (tahmini)</span>
+        </div>
+        <div>
+          <strong>{session.powerKw} kW</strong>
+          <span>Şarj gücü</span>
+        </div>
+        <div>
+          <strong>{duration(live.simulatedSeconds)}</strong>
+          <span>Süre (simüle)</span>
+        </div>
+        <div>
+          <strong>{money(live.cost, session.currency)}</strong>
+          <span>Tutar (tahmini)</span>
+        </div>
+      </div>
+      <EnergyChart percent={live.percent} />
+      <button className="danger" disabled={busy} onClick={onStop}>
+        Şarjı durdur
+      </button>
+    </section>
+  );
 }
 
 export default function SessionsPage() {
@@ -32,6 +104,11 @@ export default function SessionsPage() {
       </p>
       <Alert error={action.error ?? error} />
       <Loading loading={loading} />
+      {data
+        ?.filter((s) => s.status === 'ACTIVE')
+        .map((s) => (
+          <LiveSession key={s.id} session={s} busy={action.busy} onStop={() => stop(s.id)} />
+        ))}
       {data?.length === 0 && (
         <p className="muted">
           Henüz oturum yok. <Link to="/reservations">Rezervasyonlarınızdan</Link> şarj başlatabilirsiniz.
@@ -59,19 +136,13 @@ export default function SessionsPage() {
                   </td>
                   <td>{dateTime(s.startedAt)}</td>
                   <td>{dateTime(s.stoppedAt)}</td>
-                  <td>{s.status === 'ACTIVE' ? <Elapsed since={s.startedAt} /> : duration(s.durationSeconds)}</td>
+                  <td>{s.status === 'ACTIVE' ? 'Sürüyor' : duration(s.durationSeconds)}</td>
                   <td>{s.energyKwh === null ? '—' : `${s.energyKwh} kWh`}</td>
                   <td>
                     <Badge status={s.status} />
                   </td>
                   <td>
-                    {s.status === 'ACTIVE' ? (
-                      <button className="danger" disabled={action.busy} onClick={() => stop(s.id)}>
-                        Şarjı durdur
-                      </button>
-                    ) : (
-                      <Link to="/invoices">Fatura</Link>
-                    )}
+                    {s.status !== 'ACTIVE' && <Link to="/invoices">Fatura</Link>}
                   </td>
                 </tr>
               ))}
